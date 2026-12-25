@@ -1,0 +1,17 @@
+# Adds 3D previews and CAD conversion to the default setup, with nothing downloaded at runtime:
+#
+#   docker compose -f compose.yaml -f compose.previews.yaml up -d --build
+#
+# The image then holds the SolidCraft CLI and Dutchman at the releases pinned in
+# docker/Dockerfile.standalone. It needs internet access while it builds, not while it runs.
+services:
+  pdm:
+    build:
+      target: with-previews
+    environment:
+      # Every automatic check and download is off: the pinned tools stay as built.
+      PDM_UPDATE_CHECK: "0"
+      PDM_CLI_UPDATE: "0"
+      PDM_WEB_UPDATE: "0"
+      PDM_CRAFT_UPDATE: "0"
+      PDM_DUTCHMAN_UPDATE: "0"

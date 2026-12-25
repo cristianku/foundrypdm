@@ -118,9 +118,16 @@ inspections), editor or admin; see [docs/security.md](docs/security.md#authoriza
 
 Do not commit SMTP or Onshape secrets.
 
-The standalone image does not bundle the CAD CLI or web editors. CAD CLI-dependent
-preview, analysis and conversion jobs need the advanced image described in the
-Docker server guide.
+The default image does not bundle the CAD CLI or web editors. To get 3D previews, analysis and
+conversion of other CAD formats, add the second Compose file:
+
+```sh
+docker compose -f compose.yaml -f compose.previews.yaml up -d --build
+```
+
+It builds an image with the SolidCraft CLI and Dutchman at pinned releases, and turns every
+automatic download off. The web editors still need the advanced image described in the Docker
+server guide.
 
 ---
 

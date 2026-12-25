@@ -1,5 +1,9 @@
 # Self-contained build: no sibling CAD checkout or GPU is required.
 #
+#   The last stage is the default image. `--target with-previews` (compose.previews.yaml) adds the
+#   SolidCraft CLI and Dutchman at pinned, checksum-verified releases, so previews and conversions
+#   work without the server downloading anything at runtime.
+#
 #   PDM_GIT_COMMIT bakes the commit into `GET /version` (the build context has no .git dir; see
 #   deploy/build-image.sh).
 FROM rust:1.99-slim AS builder
@@ -20,7 +24,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends git ca-certific
     && cargo build --release -p sparrow-cli --bin sparrow --features only_final_svg \
     && cp /sparrow/target/release/sparrow /usr/local/bin/sparrow
 
-FROM debian:trixie-slim
+FROM debian:trixie-slim AS runtime
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
@@ -32,3 +36,47 @@ ENV PDM_PORTAL_DIR=/opt/pdm/portal \
     PDM_SPARROW_CLI=/usr/local/bin/sparrow
 EXPOSE 8080
 CMD ["pdm-server"]
+
+# The CAD command line tools at fixed releases. To move to a newer release, change the version and
+# both checksums (the release page lists the SHA-256 of each file).
+FROM debian:trixie-slim AS cad-tools
+ARG TARGETARCH
+ARG SOLIDCRAFT_VERSION=0.72.0
+ARG SOLIDCRAFT_SHA256_AMD64=aa2f790bba631ac9d3760b31ae58901d9f8fe043df7d9323fe83077f76f3ec47
+ARG SOLIDCRAFT_SHA256_ARM64=b15b84c53e5542c79968c2b956a1619ee75012014be09e11b98ae105227d30f4
+ARG DUTCHMAN_VERSION=0.6.5
+ARG DUTCHMAN_SHA256_AMD64=eb5141815879fccb7c6d0e1596472e88b5859e774d4faa970cb92a2e91d12795
+ARG DUTCHMAN_SHA256_ARM64=7804624360e91a001833580a1f0006461cd62288c420619ee02f6247571eae48
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/*
+RUN set -eu; \
+    case "${TARGETARCH:-$(dpkg --print-architecture)}" in \
+      amd64) arch=x86_64; sc_sha=$SOLIDCRAFT_SHA256_AMD64; du_sha=$DUTCHMAN_SHA256_AMD64 ;; \
+      arm64) arch=aarch64; sc_sha=$SOLIDCRAFT_SHA256_ARM64; du_sha=$DUTCHMAN_SHA256_ARM64 ;; \
+      *) echo "with-previews: no CAD tools for this architecture" >&2; exit 1 ;; \
+    esac; \
+    sc="solidcraft-cli-$SOLIDCRAFT_VERSION-linux-$arch"; \
+    du="dutchman-$DUTCHMAN_VERSION-$arch-unknown-linux-gnu"; \
+    mkdir -p /licences/solidcraft-cli /licences/dutchman; \
+    curl -fsSL --retry 3 -o /tmp/sc.tgz "https://github.com/tangency-labs/solidcraft/releases/download/v$SOLIDCRAFT_VERSION/$sc.tar.gz"; \
+    echo "$sc_sha  /tmp/sc.tgz" | sha256sum -c -; \
+    tar xzf /tmp/sc.tgz -C /tmp; rm /tmp/sc.tgz; \
+    install -m 0755 "/tmp/$sc/solidcraft-cli" /usr/local/bin/solidcraft-cli; \
+    cp "/tmp/$sc"/LICENSE-* "/tmp/$sc/NOTICE" "/tmp/$sc/THIRD-PARTY-LICENSES.txt" /licences/solidcraft-cli/; \
+    curl -fsSL --retry 3 -o /tmp/du.tgz "https://github.com/dutchman-cad/dutchman/releases/download/v$DUTCHMAN_VERSION/$du.tar.gz"; \
+    echo "$du_sha  /tmp/du.tgz" | sha256sum -c -; \
+    tar xzf /tmp/du.tgz -C /tmp; rm /tmp/du.tgz; \
+    install -m 0755 "/tmp/$du/dutchman" /usr/local/bin/dutchman; \
+    find "/tmp/$du" -maxdepth 1 \( -iname 'LICEN*' -o -iname 'NOTICE*' -o -iname 'THIRD-PARTY*' \) -exec cp -r {} /licences/dutchman/ \;; \
+    rm -rf "/tmp/$sc" "/tmp/$du"; \
+    solidcraft-cli --version; dutchman --version
+
+FROM runtime AS with-previews
+COPY --from=cad-tools /usr/local/bin/solidcraft-cli /usr/local/bin/dutchman /usr/local/bin/
+COPY --from=cad-tools /licences /usr/share/doc/foundrypdm-cad-tools
+ENV PDM_SOLVECRAFT_CLI=/usr/local/bin/solidcraft-cli \
+    PDM_DUTCHMAN_CLI=/usr/local/bin/dutchman
+
+# The default image: the server alone.
+FROM runtime AS standalone
